@@ -1,0 +1,27 @@
+# 运行时状态、数据库与本地密钥
+node_modules/
+runtime/
+model.json
+.env
+!.env.example
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.db
+*.db-*
+data/
+uploads/
+logs/
+*.log
+*.pem
+*.key
+*.p12
+*.pfx
+.tmp/
+coverage/
+tests/.tmp/
+# 编辑器与系统文件
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

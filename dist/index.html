@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <link rel="icon" href="data:,">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f4">
+  <title>知芯 · EduEthos 学习工作室</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="data.js"></script>
+  <script defer src="analytics.js"></script>
+  <script defer src="achievement.js"></script>
+  <script defer src="report.js"></script>
+  <script defer src="app.js"></script>
+  <script defer src="vendor/alpine.min.js"></script>
+</head>
+<body x-data="eduApp()" @keydown.escape.window="sourceOpen ? closeSource() : (entryOpen ? showEntry() : (sidebarOpen ? sidebarOpen=false : null))">
+  <div class="app-shell" x-cloak :style="identityReady ? null : {display: 'none'}" :class="{'sidebar-is-open': sidebarOpen,'analytics-layout':view==='analytics'}" :inert="entryOpen || sourceOpen || !identityReady">
+    <button class="scrim" type="button" aria-label="关闭导航" x-show="sidebarOpen" x-transition.opacity @click="sidebarOpen=false"></button>
+    <aside class="sidebar" aria-label="对话历史">
+      <div class="brand-row">
+        <div class="brand-mark" aria-hidden="true">知</div>
+        <div class="brand-copy"><strong>知芯 <span>·</span> EduEthos</strong><small>学习工作室</small></div>
+        <button class="icon-button sidebar-close" aria-label="关闭导航" @click="sidebarOpen=false">×</button>
+      </div>
+
+      <button class="new-chat-button" @click="newChat();sidebarOpen=false"><span aria-hidden="true">＋</span>新建对话</button>
+      <div class="history-block">
+        <div class="side-heading"><span>对话历史</span><span class="chapter-count" x-text="courseSessions.length+' 条'"></span></div>
+        <template x-for="session in courseSessions" :key="session.id">
+          <button class="history-item" :class="{'is-current': session.id===activeSessionId}" @click="openSession(session.id); sidebarOpen=false"><span class="history-dot"></span><span x-text="session.title"></span></button>
+        </template>
+        <p class="empty-note" x-show="courseSessions.length===0">提问后，对话会显示在这里</p>
+      </div>
+
+      <div class="sidebar-bottom">
+        <div class="user-avatar" x-text="(displayName || '演').slice(0,1)"></div>
+        <div class="user-meta"><strong x-text="displayName || '演示同学'"></strong><span x-text="role==='admin' ? '管理员' : role==='student' ? '学生' : (accountMode==='isolated'?'教师':'教师体验')"></span></div>
+        <button class="identity-button" :aria-label="accountMode==='isolated'?'退出账号':'账号选项'" @click="accountMode==='isolated'?logoutDemo():showEntry();sidebarOpen=false" x-show="demoLoginEnabled" x-text="accountMode==='isolated'?'退出账号':'账号选项'"></button>
+        <button class="identity-button" aria-label="切换体验身份" @click="showEntry();sidebarOpen=false" x-show="!demoLoginEnabled">切换体验身份</button>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <button class="icon-button menu-toggle" aria-label="打开对话历史" @click="sidebarOpen=true">☰</button>
+        <div class="breadcrumbs"><span>课程</span><i>/</i><strong x-text="activeCourse?.title || '开源软件协作实践'"></strong></div>
+        <div class="course-switcher" x-show="courses.length">
+          <label class="sr-only" for="course-select">选择课程</label>
+          <select id="course-select" :value="courseId" x-effect="courseId; courses.length; $nextTick(() => { if($el.value !== courseId) $el.value = courseId; })" @change="selectCourse($event.target.value)">
+            <template x-if="!courses.length"><option value="">通用知识库（未配置课程）</option></template>
+            <template x-for="item in courses" :key="item.id"><option :value="item.id" x-text="item.title"></option></template>
+          </select>
+        </div>
+        <div class="topbar-actions" x-show="accountMode==='isolated'">
+          <button type="button" class="new-course-button" x-show="role==='teacher'||role==='admin'" @click="newCourse()"><span aria-hidden="true">＋</span> 新建课程</button>
+          <div class="notification-center" @click.outside="notificationsOpen=false">
+            <button type="button" class="notification-button" @click="toggleNotifications()" :aria-expanded="notificationsOpen" aria-label="查看通知">
+              <span>通知</span><span class="notification-badge" x-show="unreadCount>0" x-text="unreadCount>99?'99+':unreadCount"></span>
+            </button>
+            <div class="notification-popover" x-show="notificationsOpen" x-cloak>
+              <div class="notification-head"><strong>通知</strong><button type="button" @click.stop="readAllNotifications()" x-show="unreadCount>0">全部已读</button></div>
+              <div class="notification-list">
+                <template x-for="item in notifications" :key="item.id">
+                  <button type="button" class="notification-item" :class="{'is-unread':!item.readAt}" @click="readNotification(item)">
+                    <span class="notification-dot" x-show="!item.readAt"></span>
+                    <span class="notification-copy"><strong x-text="item.title"></strong><small x-text="notificationTime(item.createdAt)"></small><p x-text="item.body"></p></span>
+                  </button>
+                </template>
+              </div>
+              <p class="notification-empty" x-show="!notifications.length && !notificationsLoading">还没有通知。发布作业或收到复核提醒后会显示在这里。</p>
+              <p class="notification-empty" x-show="notificationsLoading">正在加载通知…</p>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div class="view-tabs" aria-label="工作区">
+        <template x-if="accountMode==='isolated'"><button :class="{'active':view==='briefing'}" @click="openBriefing()">今日简报</button></template>
+        <button :class="{'active':view==='chat'}" @click="view='chat'">学习问答</button>
+        <button :class="{'active':view==='assignments'}" @click="openAssignments()">作业<span class="tab-count" x-show="role==='student' ? assignmentTodoCount>0 : assignmentReviewCount>0" x-text="role==='student' ? assignmentTodoCount : assignmentReviewCount"></span></button>
+        <template x-if="accountMode==='isolated' && (role==='teacher'||role==='admin')"><button :class="{'active':view==='agent'}" @click="openAgent()">教学助手</button></template>
+        <template x-if="role==='teacher'"><button :class="{'active':view==='analytics'}" @click="openAnalytics()">数据总结</button></template>
+        <template x-if="role==='teacher'&&accountMode==='isolated'"><button :class="{'active':view==='studio'}" @click="openStudio()">课程设计</button></template>
+        <template x-if="role==='admin'&&accountMode==='isolated'"><button :class="{'active':view==='model'}" @click="view='model';loadModelConfig()">模型接入</button></template>
+        <template x-if="role==='admin'&&accountMode==='isolated'"><button :class="{'active':view==='admin'}" @click="view='admin';loadAdminOverview()">账号管理</button></template>
+      </div>
+      <div class="storage-warning" role="alert" x-show="storageWarning"><span x-text="storageWarning"></span><button type="button" x-show="accountMode==='isolated'&&demoUser&&!stateConflict" @click="retrySave()">重试保存</button></div>
+
+      <section class="briefing-view page-view" x-show="accountMode==='isolated' && view==='briefing'" x-transition.opacity>
+        <div class="briefing-hero">
+          <div class="briefing-hero-copy">
+            <span class="eyebrow" x-text="briefing?.dateLabel || '今日'"></span>
+            <h1 x-text="briefing?.greeting || '你好'"></h1>
+            <p class="briefing-headline" x-text="briefing?.headline || '正在整理今天的教学信息'"></p>
+            <p class="briefing-subline" x-text="briefing?.subline || '登录后自动汇总课程、成绩和最近提问。'"></p>
+          </div>
+          <div class="briefing-hero-actions">
+            <button type="button" class="ghost-button" @click="loadBriefing()" :disabled="briefingLoading"><span x-show="!briefingLoading">刷新简报</span><span x-show="briefingLoading">刷新中…</span></button>
+            <button type="button" class="primary-button" x-show="briefing?.course" @click="view='chat'">进入课程</button>
+          </div>
+        </div>
+        <div class="briefing-loading" x-show="briefingLoading && !briefing">正在汇总课程、成绩和学生提问…</div>
+        <div class="error-banner" role="alert" x-show="briefingError" x-text="briefingError"></div>
+        <template x-if="briefing">
+          <div class="briefing-content">
+            <div class="briefing-metrics" aria-label="今日关键指标">
+              <template x-for="item in briefing.metrics" :key="item.label">
+                <article class="metric-card"><span x-text="item.label"></span><strong x-text="item.value"></strong><small x-text="item.note"></small></article>
+              </template>
+            </div>
+            <div class="briefing-grid">
+              <template x-for="(panel,panelIndex) in briefing.panels" :key="panel.title+panelIndex">
+                <section class="analytics-panel briefing-panel">
+                  <div class="analytics-panel-heading"><div><span class="eyebrow" x-text="panel.note"></span><h2 x-text="panel.title"></h2></div><span class="briefing-count" x-text="panel.items.length"></span></div>
+                  <ul class="briefing-list">
+                    <template x-for="(item,index) in panel.items" :key="panel.title+index">
+                      <li><div class="briefing-item-copy"><strong x-text="item.title"></strong><p x-text="item.text"></p></div><span class="status-pill" :class="{'status-below':['待办','待处理','关注'].includes(item.badge),'status-achieved':['正常','已启用'].includes(item.badge)}" x-text="item.badge"></span></li>
+                    </template>
+                  </ul>
+                  <p class="briefing-empty" x-show="!panel.items.length">暂无内容</p>
+                </section>
+              </template>
+            </div>
+            <div class="briefing-bottom" x-show="briefing.questions.length || briefing.actions.length">
+              <section class="analytics-panel briefing-panel" x-show="briefing.questions.length">
+                <div class="analytics-panel-heading"><div><span class="eyebrow" x-text="role==='student'?'继续学习':'学生最近提问'"></span><h2 x-text="role==='student'?'可以这样问':'最近提问'"></h2></div></div>
+                <div class="briefing-questions">
+                  <template x-for="(item,index) in briefing.questions" :key="item.question+index">
+                    <button type="button" class="briefing-question" @click="askBriefingQuestion(item.question)"><strong x-text="item.question"></strong><span x-text="item.meta || '点一下继续'"></span></button>
+                  </template>
+                </div>
+              </section>
+              <section class="analytics-panel briefing-panel briefing-next" x-show="briefing.actions.length">
+                <div class="analytics-panel-heading"><div><span class="eyebrow">下一步</span><h2>接着做什么</h2></div></div>
+                <div class="briefing-actions-row"><template x-for="action in briefing.actions" :key="action.label"><button type="button" class="primary-button" @click="runBriefingAction(action)" x-text="action.label"></button></template></div>
+                <p class="briefing-note">查询会直接返回；修改、删除和批量建班会在教学助手里再次确认后执行。</p>
+              </section>
+            </div>
+          </div>
+        </template>
+      </section>
+
+      <section class="chat-view" x-show="view==='chat'" x-transition.opacity>
+        <div class="chat-scroll">
+          <div class="lesson-heading" :class="{'is-compact':messages.length>0}">
+            <div class="lesson-kicker"><span class="live-dot"></span><span x-text="(activeCourse?.title || '开源软件协作实践') + ' · 课程智能体'"></span></div>
+            <h1 x-show="messages.length===0">把课程问题，想清楚一点</h1>
+            <p x-show="messages.length===0" x-text="activeCourse?.description || '围绕整门课程提问，答案会标出对应的讲义依据。'"></p>
+          </div>
+
+          <template x-if="messages.length===0">
+            <section class="empty-chat">
+              <div class="empty-chat-mark">知</div><h2>从一个具体问题开始</h2>
+              <p>可以从课程中的一个概念入手，也可以直接输入你想弄懂的内容。</p>
+              <span class="empty-chat-hint">选择下方问题，或在输入框中描述你的疑问</span>
+            </section>
+          </template>
+
+          <template x-for="message in messages" :key="message.id">
+            <article class="message-thread" :class="{'message-selected':message.id===activeMessageId}" @click="selectMessage(message.id)">
+              <div class="question-bubble"><div class="bubble-label">学习提问 <time x-text="message.time"></time></div><p x-text="message.question"></p></div>
+              <div class="answer-layout"><div class="assistant-mark">知</div><div class="answer-content">
+                <div class="answer-meta"><strong>学习助手</strong><span>·</span><span x-text="message.answer.label"></span><span class="unsupported" x-show="message.answer.supported===false">暂未解答</span></div>
+                <template x-if="message.answer.sections?.length"><div class="answer-sections"><template x-for="(section,sectionIndex) in message.answer.sections" :key="sectionIndex"><section class="answer-section">
+                  <template x-for="(paragraph,index) in section.paragraphs" :key="'p'+index"><p x-text="paragraph"></p></template>
+                  <ul class="answer-points" x-show="section.bullets.length"><template x-for="(bullet,index) in section.bullets" :key="'b'+index"><li x-text="bullet"></li></template></ul>
+                </section></template></div></template>
+                <template x-if="!message.answer.sections?.length"><div><template x-for="(paragraph,index) in message.answer.paragraphs" :key="index"><p x-text="paragraph"></p></template><ul class="answer-points" x-show="message.answer.bullets.length"><template x-for="(bullet,index) in message.answer.bullets" :key="index"><li x-text="bullet"></li></template></ul></div></template>
+                <template x-if="message.answer.value"><p x-text="message.answer.value"></p></template>
+                <div class="answer-sources" x-show="message.answer.sourceIds?.length"><span class="answer-sources-label">依据</span><template x-for="sourceId in message.answer.sourceIds" :key="sourceId"><button type="button" class="source-chip" @click.stop="selectMessage(message.id);showSource(sourceId)" x-text="citedTitle(message, sourceId)"></button></template></div>
+                <div class="feedback-row"><button @click.stop="setFeedback(message.id,'helpful')" :class="{'feedback-active':message.feedback==='helpful'}">♡ 有帮助</button><button @click.stop="setFeedback(message.id,'unclear')" :class="{'feedback-active':message.feedback==='unclear'}">↗ 还不清楚</button></div>
+                <div class="followup-list" x-show="message.answer.followups.length"><span>接下来可以继续问</span><template x-for="followup in message.answer.followups" :key="followup"><button @click.stop="send(followup)" x-text="followup"></button></template></div>
+              </div></div>
+            </article>
+          </template>
+          <div class="error-banner" role="alert" x-show="error" x-text="error"></div>
+        </div>
+
+        <div class="composer-area">
+          <div class="mobile-evidence" x-show="relevantSources.length"><button type="button" @click="showSource(relevantSources[0].id)"><span>查看本次依据</span><span x-text="relevantSources.length+' 条资料 →'"></span></button></div>
+          <div class="suggestions" x-show="messages.length===0 && suggestionQuestions.length"><span>试着问</span><template x-for="question in suggestionQuestions" :key="question"><button @click="send(question)" x-text="question"></button></template></div>
+          <form class="composer" @submit.prevent="send()">
+            <label class="sr-only" for="question-draft">输入课程问题</label>
+            <textarea id="question-draft" x-model="draft" maxlength="1000" rows="1" placeholder="继续提问，或描述你想弄懂的概念…" @keydown.enter="if(!$event.shiftKey && !$event.isComposing){$event.preventDefault();send()}"></textarea>
+            <div class="composer-tools"><span class="char-count"><span x-text="draft.length"></span>/1000</span><button type="submit" class="send-button" :disabled="busy || !draft.trim()"><span x-show="!busy">发送</span><span x-show="busy">正在检索并回答…</span><span aria-hidden="true">↑</span></button></div>
+          </form>
+          <div class="composer-foot"><span>Enter 发送 · Shift + Enter 换行</span><span x-text="serviceStatus"></span></div>
+          <div class="composer-foot"><span>启用模型后，问题、最近对话与相关资料片段会发送至 <strong x-text="serviceProvider||'模型服务'"></strong></span><span x-show="accountMode!=='isolated'&&signInRequired"><a href="/signin-with-chatgpt?returnTo=%2F" target="_top">登录后继续</a></span></div>
+        </div>
+      </section>
+
+      <section class="assignments-view page-view" x-show="view==='assignments'" x-cloak>
+        <div class="page-heading assignment-heading">
+          <div><span class="eyebrow">课程作业</span><h1>作业与批改</h1><p>发布作业，自动批改后把可疑结果交给教师复核；未提交的学生会收到站内提醒。</p></div>
+          <div class="page-heading-actions" x-show="canManageAssignments"><button type="button" class="primary-button" @click="openAssignmentForm()"><span aria-hidden="true">＋</span> 发布作业</button></div>
+        </div>
+        <p class="studio-notice" x-show="assignmentNotice" x-text="assignmentNotice"></p>
+        <div class="error-banner" role="alert" x-show="assignmentsError" x-text="assignmentsError"></div>
+
+        <form class="analytics-panel assignment-form-panel" x-show="assignmentFormOpen" x-cloak @submit.prevent="saveAssignment()">
+          <div class="analytics-panel-heading"><div><span class="eyebrow">教师工作区</span><h2>发布新作业</h2></div><button type="button" class="filter-chip" @click="assignmentFormOpen=false">收起</button></div>
+          <div class="assignment-form-grid">
+            <label>作业标题<input class="entry-name-input" type="text" x-model="assignmentForm.title" maxlength="80" required placeholder="例如：第三章 栈与队列应用题"></label>
+            <label>满分<input class="entry-name-input" type="number" min="1" max="1000" x-model="assignmentForm.maxScore" required></label>
+            <label>截止时间<input class="entry-name-input" type="datetime-local" x-model="assignmentForm.dueAt" required></label>
+            <label>同步到考核点<select class="entry-name-input" x-model="assignmentForm.assessmentId"><option value="">不关联考核点</option><template x-for="item in assessments" :key="item.id"><option :value="item.id" x-text="item.name"></option></template></select></label>
+          </div>
+          <label>作业要求<textarea class="entry-textarea" rows="4" x-model="assignmentForm.description" maxlength="4000" placeholder="说明任务、提交格式与注意事项。学生提交后会依据要求自动批改。"></textarea></label>
+          <label>评分标准<textarea class="entry-textarea" rows="3" x-model="assignmentForm.rubric" maxlength="4000" placeholder="例如：概念准确 40%，步骤完整 40%，结论与反思 20%。评分标准会用于自动批改，也会展示给学生。"></textarea></label>
+          <div class="assignment-form-actions"><button type="submit" class="primary-button" :disabled="assignmentSaving"><span x-show="!assignmentSaving">发布并通知学生</span><span x-show="assignmentSaving">正在发布…</span></button><button type="button" class="filter-chip" @click="assignmentFormOpen=false">取消</button></div>
+        </form>
+
+        <div class="assignment-layout">
+          <section class="analytics-panel assignment-list-panel">
+            <div class="analytics-panel-heading"><div><span class="eyebrow">本课程</span><h2>作业列表</h2></div><span class="filter-status" x-text="assignments.length+' 份'"></span></div>
+            <p class="assignment-list-hint" x-show="!assignments.length && !assignmentsLoading">还没有作业。教师发布后，学生会在这里看到提交入口。</p>
+            <p class="assignment-list-hint" x-show="assignmentsLoading">正在加载作业…</p>
+            <template x-for="item in assignments" :key="item.id">
+              <button type="button" class="assignment-card" :class="{'is-active':assignmentDetail?.id===item.id}" @click="openAssignment(item.id)">
+                <span class="assignment-card-top"><strong x-text="item.title"></strong><span class="status-pill" :class="item.status==='closed'?'status-below':'status-achieved'" x-text="assignmentStatusText(item)"></span></span>
+                <span class="assignment-card-meta"><span x-text="'截止 '+assignmentDueText(item.dueAt)"></span><span x-text="'满分 '+item.maxScore"></span></span>
+                <span class="assignment-card-meta">
+                  <template x-if="canManageAssignments"><span><span x-text="'已交 '+item.stats.submittedCount+' / '+item.stats.studentCount"></span><span class="review-count" x-show="item.stats.reviewCount>0" x-text="'待复核 '+item.stats.reviewCount"></span><span class="missing-count" x-show="item.stats.missingCount>0" x-text="'未交 '+item.stats.missingCount"></span></span></template>
+                  <template x-if="!canManageAssignments"><span x-text="item.mySubmission ? (item.mySubmission.needsReview ? '已提交 · 待复核' : item.mySubmission.status==='graded' ? '已批改' : '已提交') : '未提交'"></span></template>
+                </span>
+              </button>
+            </template>
+          </section>
+
+          <section class="analytics-panel assignment-detail-panel" x-show="assignmentDetail" x-cloak>
+            <template x-if="assignmentDetail">
+              <div>
+                <div class="analytics-panel-heading assignment-detail-heading">
+                  <div><span class="eyebrow" x-text="assignmentStatusText(assignmentDetail)"></span><h2 x-text="assignmentDetail.title"></h2></div>
+                  <span class="status-pill" :class="assignmentDetail.status==='closed'?'status-below':'status-achieved'" x-text="assignmentStatusText(assignmentDetail)"></span>
+                </div>
+                <div class="assignment-facts">
+                  <span><strong>截止</strong><span x-text="assignmentDueText(assignmentDetail.dueAt)"></span></span>
+                  <span><strong>满分</strong><span x-text="assignmentDetail.maxScore"></span></span>
+                  <span><strong>考核点</strong><span x-text="assessments.find(item=>item.id===assignmentDetail.assessmentId)?.name || '未关联'"></span></span>
+                  <span x-show="canManageAssignments && assignmentDetail.stats"><strong>提交</strong><span x-text="assignmentDetail.stats.submittedCount+' / '+assignmentDetail.stats.studentCount"></span></span>
+                </div>
+                <section class="assignment-brief" x-show="assignmentDetail.description"><h3>作业要求</h3><p x-text="assignmentDetail.description"></p></section>
+                <section class="assignment-brief" x-show="assignmentDetail.rubric"><h3>评分标准</h3><p x-text="assignmentDetail.rubric"></p></section>
+
+                <template x-if="canManageAssignments">
+                <div class="assignment-teacher-actions">
+                  <button type="button" class="primary-button" @click="remindAssignment(assignmentDetail)" :disabled="assignmentReminding || !assignmentDetail.stats.missingCount"><span x-show="!assignmentReminding" x-text="'提醒未交学生（'+assignmentDetail.stats.missingCount+'）'"></span><span x-show="assignmentReminding">正在提醒…</span></button>
+                  <button type="button" class="filter-chip" @click="closeAssignment(assignmentDetail)" x-show="assignmentDetail.status==='published'">结束作业</button>
+                </div>
+
+                <section class="assignment-missing" x-show="canManageAssignments && assignmentDetail.missingStudents?.length">
+                  <h3 x-text="'未提交学生（'+(assignmentDetail.missingStudents?.length||0)+'）'"></h3>
+                  <div class="missing-list"><template x-for="student in assignmentDetail.missingStudents" :key="student.id"><span x-text="student.displayName+'（'+student.username+'）'"></span></template></div>
+                </section>
+                </template>
+
+                <template x-if="role==='student' && assignmentDetail.status==='published'">
+                <section class="student-submit">
+                  <h3 x-text="assignmentDetail.mySubmission?'修改并重新提交':'提交作业'"></h3>
+                  <textarea class="entry-textarea" rows="7" x-model="assignmentSubmitText" maxlength="20000" placeholder="写清思路、步骤与结论；提交后会立即自动批改，可疑结果会交给教师复核。"></textarea>
+                  <p class="achievement-hint" x-show="assignmentDetail.mySubmission">重新提交会覆盖上一次内容并重新自动批改；已确认的成绩会随重新评分更新。</p>
+                  <div class="assignment-form-actions"><button type="button" class="primary-button" @click="submitAssignment()" :disabled="assignmentSubmitting || !assignmentSubmitText.trim()"><span x-show="!assignmentSubmitting" x-text="assignmentDetail.mySubmission?'重新提交':'提交并自动批改'"></span><span x-show="assignmentSubmitting">正在提交并批改…</span></button></div>
+                </section>
+                </template>
+                <p class="achievement-hint" x-show="role==='student' && assignmentDetail.status==='closed'">作业已结束，不能再提交；已有评分与评语仍可查看。</p>
+
+                <template x-if="role==='student' && assignmentDetail.mySubmission">
+                <section class="student-feedback">
+                  <h3>我的提交与反馈</h3>
+                  <div class="assignment-facts">
+                    <span><strong>状态</strong><span x-text="assignmentDetail.mySubmission.needsReview?'已提交，等待教师复核':assignmentDetail.mySubmission.status==='graded'?'已批改':'已提交'"></span></span>
+                    <span><strong>得分</strong><span x-text="assignmentDetail.mySubmission.score===null?'待批改':assignmentDetail.mySubmission.score+' / '+assignmentDetail.maxScore"></span></span>
+                    <span><strong>提交时间</strong><span x-text="assignmentDueText(assignmentDetail.mySubmission.submittedAt)"></span></span>
+                  </div>
+                  <p class="submission-content" x-text="assignmentDetail.mySubmission.content"></p>
+                  <div class="feedback-block" x-show="assignmentDetail.mySubmission.feedback"><strong>教师 / 批改反馈</strong><p x-text="assignmentDetail.mySubmission.feedback"></p></div>
+                  <div class="feedback-block" x-show="assignmentDetail.mySubmission.strengths?.length"><strong>做得好的地方</strong><ul><template x-for="line in assignmentDetail.mySubmission.strengths" :key="line"><li x-text="line"></li></template></ul></div>
+                  <div class="feedback-block" x-show="assignmentDetail.mySubmission.improvements?.length"><strong>可以改进</strong><ul><template x-for="line in assignmentDetail.mySubmission.improvements" :key="line"><li x-text="line"></li></template></ul></div>
+                </section>
+                </template>
+
+                <template x-if="canManageAssignments">
+                <section class="assignment-grading">
+                  <div class="assignment-grading-head"><h3>提交与复核</h3><p>规则预评分、低置信度、内容过短或分数明显偏低的提交会自动进入复核队列；教师确认后成绩同步到成绩册。</p></div>
+                  <p class="achievement-hint" x-show="!assignmentDetail.submissions?.length">还没有学生提交。</p>
+                  <div class="submission-list">
+                    <template x-for="submission in assignmentDetail.submissions" :key="submission.id">
+                      <article class="submission-card" :class="{'needs-review':submission.needsReview}">
+                        <header class="submission-head">
+                          <div><strong x-text="submission.displayName || submission.username"></strong><small x-text="submission.username+' · '+assignmentDueText(submission.submittedAt)+(submission.late?' · 迟交':'')"></small></div>
+                          <div class="submission-badges"><span class="status-pill" :class="submission.needsReview?'status-close':submission.status==='graded'?'status-achieved':'status-no_data'" x-text="submission.needsReview?'待复核':submission.status==='graded'?'已批改':'待批改'"></span><span class="graded-by" x-show="submission.gradedBy" x-text="submission.gradedBy==='model'?'模型批改':submission.gradedBy==='teacher'?'教师复核':'规则预评分'"></span></div>
+                        </header>
+                        <p class="review-reason" x-show="submission.needsReview" x-text="submission.reviewReason || '建议教师复核评分与评语'"></p>
+                        <details class="submission-body"><summary>查看提交内容</summary><p x-text="submission.content"></p></details>
+                        <div class="submission-grade-row">
+                          <label>分数<input type="number" min="0" :max="assignmentDetail.maxScore" step="0.5" x-model="reviewDraft(submission).score"></label>
+                          <label class="submission-feedback-field">评语<textarea class="entry-textarea" rows="2" maxlength="1200" x-model="reviewDraft(submission).feedback" placeholder="写清得分依据与改进建议；确认后学生可见。"></textarea></label>
+                        </div>
+                        <div class="submission-grade-actions">
+                          <button type="button" class="primary-button" @click="saveAssignmentGrade(submission)" :disabled="assignmentGradingId===submission.id" x-text="submission.needsReview?'确认复核并保存':'保存评分'"></button>
+                          <button type="button" class="filter-chip" @click="autoGradeSubmission(submission)" :disabled="assignmentGradingId===submission.id">重新自动批改</button>
+                        </div>
+                        <div class="feedback-block" x-show="submission.strengths?.length"><strong>自动识别：做得好的地方</strong><ul><template x-for="line in submission.strengths" :key="line"><li x-text="line"></li></template></ul></div>
+                        <div class="feedback-block" x-show="submission.improvements?.length"><strong>自动识别：可以改进</strong><ul><template x-for="line in submission.improvements" :key="line"><li x-text="line"></li></template></ul></div>
+                      </article>
+                    </template>
+                  </div>
+                </section>
+                </template>
+              </div>
+            </template>
+          </section>
+          <section class="analytics-panel assignment-detail-empty" x-show="!assignmentDetail">
+            <div class="empty-chat-mark">作</div><h2>选择一份作业查看详情</h2><p>教师可以在这里发布、复核与提醒；学生可以提交并查看批改反馈。</p>
+          </section>
+        </div>
+      </section>
+
+      <section class="agent-view page-view" x-show="(role==='teacher'||role==='admin') && view==='agent'" x-transition.opacity>
+        <div class="page-heading agent-heading">
+          <div><span class="eyebrow" x-text="role==='admin'?'管理员工作区':'教师工作区'"></span><h1>教学助手</h1>
+            <p>直接用自然语言查名单、看成绩、找大纲、生成教案，也可以一句话新建课程。查询立即返回；修改、删除和新建课程需要你确认后执行。</p></div>
+          <button type="button" class="ghost-button" @click="resetAgent()" :disabled="agentBusy">清空对话</button>
+        </div>
+
+        <div class="agent-layout">
+          <div class="agent-main">
+            <div class="agent-chat">
+              <div class="agent-chat-scroll">
+                <template x-if="agentMessages.length===0">
+                  <div class="agent-empty">
+                    <div class="agent-empty-mark">教</div>
+                    <h2>今天想先处理哪件事？</h2>
+                    <p>不用找菜单，直接说就行。例如查“还有谁没交作业”、让我按章节生成一份教案，或一句话新建一门课程。</p>
+                    <div class="agent-examples"><span>试着说</span><template x-for="example in agentExamples" :key="example"><button type="button" @click="sendAgent(example)" x-text="example"></button></template></div>
+                    <div class="agent-capabilities">
+                      <div><strong>查询 · 免确认</strong><span>班级简报、未交名单、学生成绩、考核点分布、章节资料</span></div>
+                      <div><strong>教学辅助</strong><span>按章节找大纲，结合课程资料生成 45 分钟教学设计</span></div>
+                      <div><strong>操作 · 二次确认</strong><span>新建课程、修改/删除成绩、批量导入名单建班并生成学生账号</span></div>
+                    </div>
+                  </div>
+                </template>
+
+                <template x-for="message in agentMessages" :key="message.id">
+                  <article class="agent-message" :class="message.role==='user'?'is-user':'is-agent'">
+                    <template x-if="message.role==='user'"><div class="agent-user-bubble"><span>教学指令</span><p x-text="message.text"></p><time x-text="message.time"></time></div></template>
+                    <template x-if="message.role==='agent'">
+                      <div class="agent-answer">
+                        <div class="agent-answer-head"><div class="assistant-mark">教</div><div><strong>教学助手</strong><span x-text="message.meta||'教学事务处理'"></span></div></div>
+                        <p class="agent-reply" x-text="message.text"></p>
+                        <div class="agent-cards" x-show="message.cards && message.cards.length">
+                          <template x-for="card in message.cards" :key="card.label"><div class="agent-card"><span x-text="card.label"></span><strong x-text="card.value"></strong><small x-text="card.note"></small></div></template>
+                        </div>
+                        <div class="agent-table-wrap" x-show="message.table">
+                          <table class="data-table agent-table">
+                            <thead><tr><template x-for="header in (message.table?.headers||[])" :key="header"><th x-text="header"></th></template></tr></thead>
+                            <tbody><template x-for="(row,rowIndex) in (message.table?.rows||[])" :key="'r'+rowIndex"><tr><template x-for="(cell,cellIndex) in row" :key="'c'+cellIndex"><td x-text="cell"></td></template></tr></template></tbody>
+                          </table>
+                        </div>
+                        <div class="agent-list" x-show="message.list">
+                          <strong x-text="message.list?.title"></strong>
+                          <ul><template x-for="(item,index) in (message.list?.items||[])" :key="'i'+index"><li x-text="item"></li></template></ul>
+                        </div>
+                        <div class="agent-clarify" x-show="message.clarify">
+                          <strong x-text="message.clarify?.question"></strong>
+                          <div class="agent-clarify-options"><template x-for="(option,index) in (message.clarify?.options||[])" :key="'cl'+index"><button type="button" @click="askAgentOption(option)" x-text="option.label"></button></template></div>
+                        </div>
+                        <div class="agent-credentials" x-show="message.credentials">
+                          <div><span>班级</span><strong x-text="message.credentials?.className"></strong><small x-text="(message.credentials?.count||0)+' 个学生账号'"></small></div>
+                          <div><span>统一初始密码</span><strong class="agent-password" x-text="message.credentials?.password"></strong>
+                            <button type="button" class="ghost-button" @click="copyAgentPassword(message.credentials?.password)">复制密码</button></div>
+                          <p>密码只在这里显示一次。请复制后发给学生，并提醒首次登录后修改。</p>
+                        </div>
+                        <div class="agent-proposal" x-show="message.proposal">
+                          <div class="agent-proposal-risk"><span class="risk-pill" :class="'risk-'+(message.proposal?.risk||'high')" x-text="message.proposal?.riskLabel||'需确认'"></span><span x-text="message.proposal?.impact"></span></div>
+                          <div><span>待确认操作</span><strong x-text="message.proposal?.summary"></strong><small>确认后才会写入数据库；取消不会修改任何数据。</small></div>
+                          <div class="agent-proposal-actions">
+                            <button type="button" class="primary-button" @click="confirmAgent(true, message.proposal?.id)" :disabled="agentBusy">确认执行</button>
+                            <button type="button" class="ghost-button" @click="confirmAgent(false, message.proposal?.id)" :disabled="agentBusy">取消</button>
+                          </div>
+                        </div>
+                      </div>
+                    </template>
+                  </article>
+                </template>
+                <div class="agent-typing" x-show="agentBusy"><span></span><span></span><span></span><em x-text="agentProposal?'正在执行确认操作…':'正在理解你的意思并查询课程数据…'"></em></div>
+                <div class="error-banner" role="alert" x-show="agentError" x-text="agentError"></div>
+              </div>
+            </div>
+
+            <form class="agent-composer" @submit.prevent="sendAgent()">
+              <label class="sr-only" for="agent-draft">输入教学指令</label>
+              <textarea id="agent-draft" x-model="agentDraft" rows="2" maxlength="2000" placeholder="例如：还有谁没交平时作业？ / 帮我建一门软件测试技术课程 / 把合成学生甲的课程项目改成 88 分" @keydown.enter="if(!$event.shiftKey && !$event.isComposing){$event.preventDefault();sendAgent()}"></textarea>
+              <div class="agent-composer-foot"><span>Enter 发送 · Shift + Enter 换行 · 查询免确认，修改需确认</span>
+                <button type="submit" class="primary-button" :disabled="agentBusy || !agentDraft.trim()"><span x-show="!agentBusy">发送指令</span><span x-show="agentBusy">处理中…</span></button></div>
+            </form>
+          </div>
+
+          <aside class="agent-side">
+            <section class="agent-panel">
+              <header><div><span class="eyebrow">批量自动化</span><h2>Excel 名单建班</h2></div></header>
+              <p class="agent-panel-note">上传学生名单后自动创建班级、生成学生账号并配置统一初始密码；先预览，确认后才写入。</p>
+              <label class="file-drop" for="roster-file">
+                <input id="roster-file" type="file" accept=".xlsx,.csv,text/csv" @change="pickAgentRoster($event)">
+                <strong x-text="agentRosterName||'选择 .xlsx 或 .csv 文件'"></strong>
+                <span x-text="agentRosterName?'已读取，可重新选择':'表头支持：姓名、学号、账号、班级'"></span>
+              </label>
+              <div x-show="!agentRosterFile">
+                <div class="agent-or"><span>或粘贴表格</span></div>
+                <textarea class="entry-textarea agent-roster-text" x-model="agentRosterText" rows="4" placeholder="姓名&#9;学号&#10;合成学生甲&#9;DEMO001&#10;合成学生乙&#9;DEMO002"></textarea>
+              </div>
+              <div class="agent-form-row"><label>班级名称<input class="entry-name-input" type="text" x-model="agentRosterClass" maxlength="60" placeholder="不填则取表内班级列或文件名"></label>
+                <label>统一初始密码<input class="entry-name-input" type="text" x-model="agentRosterPassword" maxlength="64" placeholder="留空自动生成，至少 12 位"></label></div>
+              <div class="agent-panel-actions"><button type="button" class="primary-button" @click="previewAgentRoster()" :disabled="agentRosterBusy"><span x-show="!agentRosterBusy">解析名单并预览</span><span x-show="agentRosterBusy">正在解析…</span></button></div>
+              <p class="agent-panel-error" x-show="agentRosterNotice" x-text="agentRosterNotice"></p>
+
+              <template x-if="agentRosterPreview">
+                <div class="roster-preview">
+                  <div class="roster-summary"><div><span>班级</span><strong x-text="agentRosterPreview.className"></strong><small x-text="agentRosterPreview.existingClass?'将加入已有班级':'将创建新班级'"></small></div>
+                    <div><span>可创建</span><strong x-text="agentRosterPreview.summary.ready"></strong><small x-text="'共 '+agentRosterPreview.summary.total+' 行'"></small></div>
+                    <div><span>跳过</span><strong x-text="agentRosterPreview.summary.skipped"></strong><small>账号已存在</small></div></div>
+                  <div class="agent-table-wrap"><table class="data-table agent-table"><thead><tr><th>姓名</th><th>学号</th><th>生成账号</th></tr></thead><tbody>
+                    <template x-for="(row,index) in agentRosterPreview.rows" :key="'pr'+index"><tr><td x-text="row.displayName"></td><td x-text="row.studentId||'—'"></td><td x-text="row.username"></td></tr></template>
+                  </tbody></table></div>
+                  <div class="roster-skipped" x-show="agentRosterPreview.skipped.length"><strong>已跳过</strong><template x-for="(row,index) in agentRosterPreview.skipped" :key="'ps'+index"><span x-text="row.displayName+'（'+row.username+'）：'+row.reason"></span></template></div>
+                  <p class="agent-panel-note" x-text="agentRosterPreview.note"></p>
+                  <p class="agent-panel-note"><strong>初始密码：</strong><code x-text="agentRosterPreview.password"></code></p>
+                  <div class="agent-panel-actions"><button type="button" class="primary-button" @click="confirmAgentRoster()" :disabled="agentRosterBusy">确认创建班级与账号</button><button type="button" class="ghost-button" @click="cancelAgentRoster()" :disabled="agentRosterBusy">取消</button></div>
+                </div>
+              </template>
+            </section>
+
+            <section class="agent-panel agent-habits" x-show="agentHabits.length">
+              <header><div><span class="eyebrow">轻量个性化</span><h2>你常这样说</h2></div></header>
+              <p class="agent-panel-note">最近用过的指令，点一下可以直接再问一次。</p>
+              <div class="agent-habit-list"><template x-for="(item,index) in agentHabits" :key="item.phrase+index"><button type="button" @click="sendAgent(item.phrase)"><span x-text="item.phrase"></span><small x-text="'用过 '+item.count+' 次'"></small></button></template></div>
+            </section>
+
+            <section class="agent-panel agent-guide">
+              <header><div><span class="eyebrow">权限规则</span><h2>什么时候会确认</h2></div></header>
+              <ul>
+                <li><strong>查询立即执行</strong><span>名单、成绩、分布、资料、教案都不改数据。</span></li>
+                <li><strong>修改 / 删除高风险确认</strong><span>成绩改动会生成待确认卡片，确认后才写入；5 分钟内有效。</span></li>
+                <li><strong>新建课程 / 班级 / 账号按风险确认</strong><span>中低风险也要确认；课程草案确认前不创建，账号密码只显示一次。</span></li>
+                <li><strong>批量建班单独预览</strong><span>Excel 名单先解析预览，账号、班级和初始密码确认前不写入。</span></li>
+              </ul>
+            </section>
+          </aside>
+        </div>
+      </section>
+
+      <section class="analytics-view page-view" x-show="(role==='teacher'||role==='admin') && view==='analytics'" x-transition.opacity>
+        <div class="page-heading analytics-heading"><div><span class="eyebrow" x-text="accountMode==='isolated'?'教师工作区':'教师体验 · 学习概览'"></span><h1>数据总结</h1><p>查看课程问题分布与学生常见困惑。</p></div>
+          <div class="analytics-source-switch" role="group" aria-label="数据来源" x-show="accountMode!=='isolated'"><button :class="{'selected':analyticsSource==='actual'}" :aria-pressed="analyticsSource==='actual'" @click="setAnalyticsSource('actual')">本机记录</button><button :class="{'selected':analyticsSource==='sample'}" :aria-pressed="analyticsSource==='sample'" @click="setAnalyticsSource('sample')">演示数据</button></div>
+        </div>
+        <div class="analytics-source-note" :class="{'sample-note':analyticsSource==='sample'}" role="status" x-text="accountMode==='isolated' ? ('已授权班级：'+(teacherClasses.map(c=>c.name).join('、')||'暂无班级授权')) : analyticsSource==='actual' ? '本机记录：仅当前浏览器中的学生体验提问，未接入班级数据库' : '演示数据：用于展示统计效果，不代表真实学生使用情况'"></div>
+        <p class="analytics-retention-note" x-show="accountMode==='isolated'">统计数据由服务器按已授权班级汇总，仅包含学生提问。</p>
+        <p class="analytics-retention-note" x-show="accountMode!=='isolated'&&analyticsSource==='actual'">仅统计本机保留的最近 20 个对话、每个最多 40 轮；新记录排除教师试问，旧版未标记身份的记录会在下方注明。</p>
+        <div class="analytics-controls"><label for="analytics-range">统计时间</label><select id="analytics-range" x-model="analyticsRange"><option value="all">全部记录</option><option value="7">最近 7 天</option><option value="30">最近 30 天</option></select></div>
+        <div class="analytics-metrics" aria-label="核心指标"><article class="metric-card"><span>总提问数</span><strong x-text="analytics.total"></strong><small>当前来源与时间范围内</small></article><article class="metric-card"><span>涉及分类数</span><strong x-text="analytics.categories.filter(category=>category.count>0).length"></strong><small>含其他 / 待归类问题</small></article><article class="metric-card"><span>暂未解答</span><strong x-text="analytics.unresolvedCount"></strong><small>含资料不足及无法解答问题</small></article></div>
+        <div class="analytics-notes" x-show="accountMode!=='isolated'&&(analytics.untimedCount>0 || analytics.legacyRoleCount>0)"><p x-show="analytics.untimedCount>0"><strong>日期提示</strong> <span x-text="analyticsRange==='all' ? analytics.untimedCount+' 条旧记录无提问日期，当前仍纳入全部记录。' : '另有 '+analytics.untimedCount+' 条旧记录无提问日期，未纳入所选时间范围。'"></span></p><p x-show="analytics.legacyRoleCount>0"><strong>身份提示</strong> <span x-text="analytics.legacyRoleCount+' 条旧版记录未标记身份，已纳入本机记录。'"></span></p></div>
+        <template x-if="analytics.total===0"><section class="analytics-empty"><div class="empty-chat-mark">统</div><h2>当前范围内还没有可汇总的提问</h2><p x-text="accountMode==='isolated'?'已授权班级范围内暂无学生提问。':'可以查看演示数据了解统计版式；演示数据不代表真实学生使用情况。'"></p><button class="primary-button" x-show="accountMode!=='isolated'" @click="setAnalyticsSource('sample')">查看演示数据</button></section></template>
+        <template x-if="analytics.total>0"><div class="analytics-content">
+          <div class="analytics-grid">
+            <section class="analytics-panel category-panel"><div class="analytics-panel-heading"><div><span class="eyebrow">问题分布</span><h2>分类提问次数与占比</h2></div><button class="filter-chip" :class="{'selected':analyticsFilter==='all'}" @click="setAnalyticsFilter('all')">全部分类</button></div><p class="chart-explainer">柱形表示提问占比；点击分类可筛选下方高频问题。</p>
+              <div class="category-bars"><template x-for="category in analytics.categories" :key="category.id"><button class="category-row" :class="{'filtered':analyticsFilter===category.id}" :title="category.label+'：'+category.count+' 次提问，占 '+category.percent+'%'" @click="setAnalyticsFilter(category.id)"><span class="category-label" x-text="category.label"></span><span class="category-track"><span class="category-fill" :style="'width:'+Math.max(0,Math.min(100,category.percent))+'%' "></span></span><span class="category-count" :aria-label="category.count+' 次提问'" x-text="category.count"></span><span class="category-percent" :aria-label="'占比 '+category.percent+'%'" x-text="category.percent+'%' "></span></button></template></div>
+            </section>
+            <section class="analytics-panel word-panel"><div class="analytics-panel-heading"><div><span class="eyebrow">高频概念</span><h2>问题关键词</h2></div></div><div class="word-cloud"><template x-for="word in analytics.keywords" :key="word.text"><span class="cloud-word" tabindex="0" :style="'font-size:'+Math.max(13,word.size)+'px'" :title="word.count+' 条包含此词的提问'" x-text="word.text"></span></template><span class="word-cloud-empty" x-show="analytics.keywords.length===0">这些提问暂未匹配到关键词</span></div><p class="word-cloud-note">高频词更大，低频词更小；悬停或聚焦可查看提问数。</p></section>
+          </div>
+          <div class="analytics-summary"><div class="summary-heading"><div><span class="eyebrow">教学参考</span><h2>本期观察</h2></div><button type="button" class="report-export-button" @click="exportAnalyticsReport()" :disabled="reportExporting"><span aria-hidden="true">↓</span><span x-text="reportExporting ? '正在生成…' : '一键导出报告'"></span><small>Word</small></button></div><p x-text="analytics.summary"></p><small>分类按关键词规则归纳供教学参考；少量提问可能未能识别或归入“其他”。</small></div>
+          <section class="analytics-panel questions-panel"><div class="analytics-panel-heading"><div><span class="eyebrow">教学跟进建议</span><h2>高频问题</h2></div><span class="filter-status" x-text="analyticsFilter==='all' ? '全部分类' : (analytics.categories.find(category=>category.id===analyticsFilter)?.label || '当前分类')"></span></div>
+            <ol class="analytics-question-list"><template x-for="(item,index) in filteredAnalyticsQuestions" :key="item.categoryId+'|'+item.question"><li><span class="question-rank" x-text="String(index+1).padStart(2,'0')"></span><span class="question-text" x-text="item.question"></span><span class="question-category" x-text="item.categoryLabel"></span><strong class="question-count" x-text="item.count+' 次' "></strong></li></template></ol><p class="no-filtered-questions" x-show="filteredAnalyticsQuestions.length===0">该分类下暂无可展示的高频问题。</p>
+          </section>
+        </div></template>
+        <section class="analytics-panel achievement-panel" x-show="activeCourse" x-cloak>
+          <div class="analytics-panel-heading">
+            <div><span class="eyebrow">课程目标达成度</span><h2 x-text="(activeCourse?.title || '当前课程') + ' · 达成度分析'"></h2></div>
+            <button type="button" class="report-export-button" @click="exportAchievementReport()" :disabled="reportExporting">
+              <span aria-hidden="true">↓</span><span x-text="reportExporting ? '正在生成…' : '导出达成度报告'"></span><small>Word</small>
+            </button>
+          </div>
+          <p class="achievement-note">学生目标达成度 = 各考核点得分率按支撑权重加权；课程目标达成度 = 有成绩学生的平均值；达标线 <span x-text="Math.round((achievement.threshold||0.65)*100)+'%'"></span>。未录入任何成绩的学生不计入达成度；已录入部分成绩的学生，缺失考核点按 0 分计入。</p>
+          <div class="achievement-metrics">
+            <article class="metric-card"><span>课程总达成度</span><strong x-text="achievementLabel(achievement.summary.overallAttainment)"></strong><small>按课程目标权重加权</small></article>
+            <article class="metric-card"><span>已达成目标</span><strong x-text="achievement.summary.achievedObjectives + ' / ' + achievement.summary.totalObjectives"></strong><small>达到设定阈值的目标数</small></article>
+            <article class="metric-card"><span>成绩覆盖</span><strong x-text="achievement.summary.scoredStudents + ' / ' + achievement.summary.studentCount"></strong><small>已录入至少一项成绩的学生</small></article>
+          </div>
+          <div class="achievement-grid" x-show="achievement.objectives.length">
+            <section class="achievement-block"><h3>课程目标达成度</h3>
+              <table class="data-table"><thead><tr><th>课程目标</th><th>权重</th><th>达成度</th><th>状态</th></tr></thead><tbody>
+                <template x-for="item in achievement.objectives" :key="item.id"><tr><td><strong x-text="item.code"></strong><span class="cell-note" x-text="item.description"></span></td><td x-text="Math.round(item.weight*100)+'%'"></td><td x-text="achievementLabel(item.attainment)"></td><td><span class="status-pill" :class="'status-'+item.status" x-text="achievementStatus(item.status)"></span></td></tr></template>
+              </tbody></table>
+            </section>
+            <section class="achievement-block"><h3>考核点平均得分率</h3>
+              <table class="data-table"><thead><tr><th>考核点</th><th>满分</th><th>平均分</th><th>得分率</th></tr></thead><tbody>
+                <template x-for="item in achievement.assessments" :key="item.id"><tr><td x-text="item.name"></td><td x-text="item.maxScore"></td><td x-text="item.average===null?'—':item.average"></td><td x-text="achievementLabel(item.averageRate)"></td></tr></template>
+              </tbody></table>
+            </section>
+          </div>
+          <section class="achievement-block score-entry" x-show="activeCourse && courseDetail?.canEdit">
+            <h3>成绩录入</h3>
+            <div class="score-import-bar"><span>可直接在表格中录入，也可以从 Excel 批量粘贴。</span><button type="button" class="filter-chip" @click="toggleScoreImport()" x-text="scoreImportOpen ? '收起批量导入' : '批量导入成绩'"></button></div>
+            <div class="score-import" x-show="scoreImportOpen">
+              <label>粘贴成绩表<textarea class="entry-textarea" rows="5" x-model="scoreImportText" placeholder="学号&#9;平时作业&#9;实验实践&#9;期末考试&#10;DEMO001&#9;88&#9;90&#9;85"></textarea></label>
+              <p class="achievement-hint">第一行是表头：学生列写“学号”或“姓名”，其后每列名称需与本课程考核点一致；支持从 Excel 复制的制表符分隔内容，空单元格表示暂不录入。</p>
+              <div class="score-import-actions"><button type="button" class="primary-button" @click="importScores()" :disabled="scoreImporting" x-text="scoreImporting ? '正在导入…' : '导入并计算'"></button><button type="button" class="filter-chip" @click="scoreImportOpen=false">取消</button></div>
+              <p class="achievement-hint" x-show="scoreImportNotice" x-text="scoreImportNotice"></p>
+            </div>
+            <p class="achievement-hint" x-show="!students.length">本课程尚未绑定班级或班级中还没有学生。可先在“账号管理”中创建班级与学生，再在课程设计里绑定班级。</p>
+            <div class="score-table-wrap" x-show="students.length && assessments.length">
+              <table class="data-table score-table">
+                <thead><tr><th>学生</th><template x-for="assessment in assessments" :key="assessment.id"><th><span x-text="assessment.name"></span><small x-text="'满分 '+assessment.maxScore"></small></th></template></tr></thead>
+                <tbody><template x-for="student in students" :key="student.id"><tr><td><strong x-text="student.displayName"></strong><small x-text="student.username"></small></td><template x-for="assessment in assessments" :key="assessment.id"><td><input type="number" min="0" :max="assessment.maxScore" step="0.5" :value="scoreOf(student.id, assessment.id)" @change="saveScore(student.id, assessment.id, $event.target.value)" :disabled="scoreSaving"></td></template></tr></template></tbody>
+              </table>
+            </div>
+            <p class="achievement-hint" x-show="scoreNotice" x-text="scoreNotice"></p>
+          </section>
+        </section>
+      </section>
+
+      <section class="analytics-view page-view studio-view" x-show="(role==='teacher'||role==='admin') && view==='studio'" x-cloak>
+        <div class="page-heading"><div><span class="eyebrow">课程智能体设计</span><h1>课程设计工作台</h1><p>描述课程或粘贴教学大纲，生成可编辑的课程目标、考核矩阵与知识资料；保存后即得到一门课程专属智能体。</p></div><button class="primary-button" type="button" @click="resetDraft()" x-show="design">重新开始</button></div>
+        <p class="studio-notice" x-show="studioNotice" x-text="studioNotice"></p>
+        <div class="studio-grid">
+          <form class="analytics-panel admin-form studio-form" @submit.prevent="generateDraft()">
+            <div class="analytics-panel-heading"><div><span class="eyebrow">第一步</span><h2>描述课程</h2></div></div>
+            <label>课程名称<input class="entry-name-input" x-model="draftInput.title" required maxlength="60" placeholder="例如：数据结构与算法"></label>
+            <label>学科方向<input class="entry-name-input" x-model="draftInput.subject" maxlength="40" placeholder="例如：计算机类专业课"></label>
+            <label>课程简介<textarea class="entry-textarea" x-model="draftInput.description" maxlength="1000" rows="3" placeholder="面向谁、讲什么、学生应达到什么水平"></textarea></label>
+            <label>教学大纲 / 课程说明（可选）<textarea class="entry-textarea" x-model="draftInput.syllabus" maxlength="20000" rows="8" placeholder="粘贴课程目标、章节、考核方式等原文；生成器会据此抽取目标、考核点与资料"></textarea></label>
+            <label>发布范围<select x-model="draftInput.visibility"><option value="class">指定班级</option><option value="all">所有登录用户可见</option></select></label>
+            <label x-show="draftInput.visibility==='class'">绑定班级<select x-model="draftInput.classId"><option value="">请选择班级</option><template x-for="item in teacherClasses" :key="item.id"><option :value="item.id" x-text="item.name"></option></template></select></label>
+            <p class="studio-hint" x-show="draftInput.visibility==='class' && !teacherClasses.length">还没有可选班级。请先在“账号管理”中创建班级并分配学生，或改选“所有登录用户可见”。</p>
+            <button class="primary-button" type="submit" :disabled="draftLoading"><span x-text="draftLoading ? '正在生成课程设计…' : '生成课程设计'"></span></button>
+            <p class="studio-hint">生成结果只是草案：请核对课程目标与考核矩阵后再发布。未配置模型密钥时会使用通用模板。</p>
+          </form>
+
+          <template x-if="design"><section class="analytics-panel studio-editor">
+            <div class="analytics-panel-heading"><div><span class="eyebrow">第二步</span><h2>检查并发布</h2></div><button class="primary-button" type="button" @click="saveCourse()" :disabled="courseSaving"><span x-text="courseSaving ? '正在保存…' : '保存并发布'"></span></button></div>
+            <label>助教人设<textarea class="entry-textarea" x-model="design.profile.persona" rows="2" maxlength="500"></textarea></label>
+            <label>回答范围<textarea class="entry-textarea" x-model="design.profile.scope" rows="2" maxlength="1200"></textarea></label>
+            <label>育人方向<textarea class="entry-textarea" x-model="design.profile.valueOrientation" rows="2" maxlength="1200"></textarea></label>
+
+            <div class="studio-section"><div class="studio-section-head"><h3>课程目标</h3><button type="button" class="filter-chip" @click="addObjective()">+ 添加目标</button></div>
+              <template x-for="(objective, index) in design.objectives" :key="index">
+                <div class="objective-row">
+                  <span class="objective-code" x-text="objective.code"></span>
+                  <textarea class="entry-textarea" rows="2" maxlength="200" x-model="design.objectives[index].description"></textarea>
+                  <label class="weight-field">权重<input type="number" min="0" max="1" step="0.05" x-model.number="design.objectives[index].weight"></label>
+                  <button type="button" class="remove-chip" @click="removeObjective(index)" :disabled="design.objectives.length<=2">移除</button>
+                </div>
+              </template>
+            </div>
+
+            <div class="studio-section"><div class="studio-section-head"><h3>考核点与支撑矩阵</h3><button type="button" class="filter-chip" @click="addAssessment()">+ 添加考核点</button></div>
+              <template x-for="(assessment, aIndex) in design.assessments" :key="aIndex">
+                <div class="assessment-editor">
+                  <div class="assessment-line">
+                    <input class="entry-name-input" maxlength="40" x-model="design.assessments[aIndex].name" placeholder="考核点名称">
+                    <select x-model="design.assessments[aIndex].kind"><option value="homework">作业</option><option value="quiz">测验</option><option value="lab">实验</option><option value="midterm">期中</option><option value="final">期末</option><option value="project">项目</option><option value="participation">课堂参与</option></select>
+                    <label class="weight-field">满分<input type="number" min="1" step="1" x-model.number="design.assessments[aIndex].maxScore"></label>
+                    <button type="button" class="remove-chip" @click="removeAssessment(aIndex)" :disabled="design.assessments.length<=1">移除</button>
+                  </div>
+                  <div class="matrix-line"><span>对目标的支撑权重</span><template x-for="(objective, oIndex) in design.objectives" :key="objective.code"><label class="weight-field"><span x-text="objective.code"></span><input type="number" min="0" max="1" step="0.05" x-model.number="design.assessments[aIndex].objectives[oIndex].weight"></label></template></div>
+                </div>
+              </template>
+            </div>
+
+            <div class="studio-section"><div class="studio-section-head"><h3>知识资料</h3><button type="button" class="filter-chip" @click="addDraftDocument()">+ 添加资料</button></div>
+              <template x-for="(doc, index) in design.documents" :key="index">
+                <div class="document-editor">
+                  <div class="assessment-line"><input class="entry-name-input" maxlength="120" x-model="design.documents[index].title" placeholder="资料标题"><input class="entry-name-input" maxlength="120" x-model="design.documents[index].section" placeholder="章节/来源"><button type="button" class="remove-chip" @click="removeDraftDocument(index)">移除</button></div>
+                  <textarea class="entry-textarea" rows="4" maxlength="12000" x-model="design.documents[index].text" placeholder="资料正文，至少 20 字"></textarea>
+                </div>
+              </template>
+            </div>
+            <p class="studio-hint" x-text="design.fallback ? '当前草案来自通用模板，建议补充课程资料与考核点后再发布。' : '草案由模型生成，请逐条核对课程目标、权重与资料引用范围。'"></p>
+          </section></template>
+        </div>
+
+        <section class="analytics-panel my-courses" x-show="courses.length">
+          <div class="analytics-panel-heading"><div><span class="eyebrow">已有课程</span><h2>我的课程</h2></div><span x-text="courses.length + ' 门'"></span></div>
+          <div class="course-card-grid"><template x-for="item in courses" :key="item.id"><article class="course-card"><div><strong x-text="item.title"></strong><p x-text="item.description || '暂无简介'"></p></div><div class="course-meta"><span x-text="item.documentCount + ' 条资料'"></span><span x-text="item.objectiveCount + ' 个目标'"></span><span x-text="item.visibility==='all'?'所有登录用户可见':(item.className||'未绑定班级')"></span></div><div class="course-actions"><button type="button" class="filter-chip" @click="selectCourse(item.id);view='chat'">进入课程</button><button type="button" class="filter-chip" @click="selectCourse(item.id);openAnalytics()">达成度</button></div></article></template></div>
+        </section>
+      </section>
+
+      <section class="analytics-view page-view model-view" x-show="role==='admin'&&view==='model'&&accountMode==='isolated'" x-cloak>
+        <div class="page-heading">
+          <div><span class="eyebrow">管理员工作区</span><h1>模型接入</h1><p>一套配置接入 DeepSeek、OpenAI 兼容服务、Claude、Gemini 或本地 Ollama；密钥只保存在服务器，不下发到浏览器。</p></div>
+          <span class="status-pill" :class="modelConfig?.configured?'status-achieved':(modelConfig?.error?'status-below':'status-no_data')" x-text="modelStatusText"></span>
+        </div>
+        <div class="model-layout">
+          <div class="model-main">
+            <section class="analytics-panel">
+              <div class="analytics-panel-heading"><div><span class="eyebrow">供应商</span><h2>选择模型服务</h2></div><span x-text="(modelConfig?.presets||[]).length+' 种预设'"></span></div>
+              <div class="provider-grid">
+                <template x-for="preset in (modelConfig?.presets||[])" :key="preset.id">
+                  <button type="button" class="provider-card" :class="{'is-selected':modelForm.provider===preset.id}" @click="chooseModelProvider(preset.id)">
+                    <span class="provider-card-top"><strong x-text="preset.label"></strong><span class="provider-protocol" x-text="preset.protocol==='anthropic'?'Anthropic':preset.protocol==='google'?'Gemini':'OpenAI 兼容'"></span></span>
+                    <small x-text="preset.note"></small>
+                    <span class="provider-model" x-text="preset.defaultModel || '自定义模型'"></span>
+                  </button>
+                </template>
+              </div>
+            </section>
+            <section class="analytics-panel">
+              <div class="analytics-panel-heading"><div><span class="eyebrow">连接参数</span><h2>服务与密钥</h2></div><span x-text="selectedModelPreset?.keyRequired===false?'本地服务，无需密钥':'密钥保存在服务器'"></span></div>
+              <div class="model-form-grid">
+                <label>模型名称<input class="entry-name-input" x-model="modelForm.model" maxlength="120" autocomplete="off" placeholder="例如 deepseek-chat"></label>
+                <label>调用协议<select x-model="modelForm.protocol"><option value="openai">OpenAI 兼容</option><option value="anthropic">Anthropic</option><option value="google">Google Gemini</option></select></label>
+                <label class="model-field-wide">服务地址<input class="entry-name-input" x-model="modelForm.baseUrl" maxlength="500" autocomplete="off" placeholder="https://api.deepseek.com"></label>
+                <label class="model-field-wide">API Key<span class="model-key-row"><input class="entry-name-input" :type="modelShowKey?'text':'password'" x-model="modelForm.apiKey" maxlength="500" autocomplete="new-password" :placeholder="modelKeyPlaceholder"><button type="button" class="filter-chip" @click="modelShowKey=!modelShowKey" x-text="modelShowKey?'隐藏':'显示'"></button></span></label>
+              </div>
+              <div class="model-chips" x-show="selectedModelPreset?.models?.length"><span>常用模型</span><template x-for="name in (selectedModelPreset?.models||[])" :key="name"><button type="button" class="filter-chip" :class="{'selected':modelForm.model===name}" @click="chooseModelName(name)" x-text="name"></button></template></div>
+              <p class="model-hint">切换供应商后需要重新填写该供应商的密钥；同一供应商修改模型或地址时，密钥留空表示沿用已保存的值。</p>
+              <div class="model-actions">
+                <button type="button" class="primary-button" @click="saveModelConfig()" :disabled="modelSaving||modelTesting" x-text="modelSaving?'正在保存…':'保存并启用'"></button>
+                <button type="button" class="filter-chip" @click="testModelConfig()" :disabled="modelSaving||modelTesting" x-text="modelTesting?'正在测试…':'测试连接'"></button>
+                <button type="button" class="model-reset" @click="resetModelConfig()" :disabled="modelSaving||modelTesting">恢复 .env 配置</button>
+              </div>
+              <div class="model-result" :class="{'is-error':modelTest&&!modelTest.ok}" x-show="modelNotice" x-text="modelNotice"></div>
+              <div class="model-test" x-show="modelTest">
+                <div class="model-test-head"><strong x-text="modelTest?.ok?'连接成功':'连接失败'"></strong><span x-text="modelTest?modelTest.latencyMs+' ms':''"></span></div>
+                <p x-show="modelTest?.ok" x-text="'模型回复：'+(modelTest?.reply||'—')"></p>
+                <p class="is-error" x-show="!modelTest?.ok" x-text="modelTest?.error||''"></p>
+              </div>
+            </section>
+          </div>
+          <aside class="model-side">
+            <section class="analytics-panel">
+              <div class="analytics-panel-heading"><div><span class="eyebrow">当前生效</span><h2>运行状态</h2></div></div>
+              <dl class="model-status-grid">
+                <div><dt>供应商</dt><dd x-text="modelConfig?.label||'—'"></dd></div>
+                <div><dt>模型</dt><dd x-text="modelConfig?.model||'—'"></dd></div>
+                <div><dt>协议</dt><dd x-text="modelConfig?.protocol==='anthropic'?'Anthropic':modelConfig?.protocol==='google'?'Gemini':'OpenAI 兼容'"></dd></div>
+                <div><dt>配置来源</dt><dd x-text="modelConfig?.source==='file'?'管理端保存':'服务器 .env'"></dd></div>
+                <div><dt>密钥</dt><dd x-text="modelConfig?.hasKey?(modelConfig.keyMasked||'已保存'):'未配置'"></dd></div>
+                <div><dt>更新时间</dt><dd x-text="modelConfig?.updatedAt?new Date(modelConfig.updatedAt).toLocaleString():'—'"></dd></div>
+              </dl>
+              <p class="model-error" x-show="modelConfig?.error" x-text="modelConfig?.error"></p>
+            </section>
+            <section class="analytics-panel model-help">
+              <div class="analytics-panel-heading"><div><span class="eyebrow">说明</span><h2>接入方式</h2></div></div>
+              <ol>
+                <li>选择供应商，确认模型名与服务地址。OpenAI 兼容服务通常以 /v1 结尾。</li>
+                <li>粘贴该供应商的 API Key，先点“测试连接”，成功后再保存启用。</li>
+                <li>保存后写入服务器运行时配置，立即用于学生问答与教师课程草案，无需重启。</li>
+                <li>“恢复 .env 配置”会删除管理端保存的配置，回到部署时环境变量中的设置。</li>
+              </ol>
+              <p>当前配置只保存在本机服务器；浏览器只拿到脱敏后的密钥状态。</p>
+            </section>
+          </aside>
+        </div>
+      </section>
+
+      <section class="analytics-view page-view account-admin-view" x-show="role==='admin'&&view==='admin'&&accountMode==='isolated'" x-cloak>
+        <div class="page-heading"><div><span class="eyebrow">管理员工作区</span><h1>账号与班级</h1><p>创建独立账号，并将学生和教师分配到对应班级。</p></div><button class="primary-button" type="button" @click="loadAdminOverview()" :disabled="adminLoading">刷新</button></div>
+        <div class="admin-grid">
+          <form class="analytics-panel admin-form" @submit.prevent="createAccount()"><div class="analytics-panel-heading"><div><span class="eyebrow">用户</span><h2>创建账号</h2></div></div>
+            <label>账号<input class="entry-name-input" x-model="newAccount.username" required maxlength="40" autocomplete="off" placeholder="例如：student_001"></label>
+            <label>姓名<input class="entry-name-input" x-model="newAccount.displayName" required maxlength="40" autocomplete="off" placeholder="显示名称"></label>
+            <label>初始密码<input class="entry-name-input" x-model="newAccount.password" required minlength="12" maxlength="128" autocomplete="new-password" type="password" placeholder="至少 12 位"></label>
+            <label>角色<select x-model="newAccount.role"><option value="student">学生</option><option value="teacher">教师</option><option value="admin">管理员</option></select></label>
+            <button class="primary-button" type="submit" :disabled="adminLoading">创建账号</button>
+          </form>
+          <form class="analytics-panel admin-form" @submit.prevent="createClass()"><div class="analytics-panel-heading"><div><span class="eyebrow">班级</span><h2>创建班级</h2></div></div>
+            <label>班级名称<input class="entry-name-input" x-model="newClassName" required maxlength="80" placeholder="例如：2026 级计算机 1 班"></label>
+            <button class="primary-button" type="submit" :disabled="adminLoading">创建班级</button>
+          </form>
+          <form class="analytics-panel admin-form" @submit.prevent="assignClass()"><div class="analytics-panel-heading"><div><span class="eyebrow">班级授权</span><h2>分配教师或学生</h2></div></div>
+            <label>班级<select x-model="assignClassId" required><option value="">选择班级</option><template x-for="item in adminClasses" :key="item.id"><option :value="item.id" x-text="item.name"></option></template></select></label>
+            <label>账号<select x-model="assignUserId" required><option value="">选择账号</option><template x-for="user in adminUsers.filter(u=>u.role==='student'||u.role==='teacher')" :key="user.id"><option :value="user.id" x-text="user.displayName+'（'+(user.role==='teacher'?'教师':'学生')+'）'"></option></template></select></label>
+            <button class="primary-button" type="submit" :disabled="adminLoading">添加班级授权</button>
+          </form>
+        </div>
+        <section class="analytics-panel admin-list-panel"><div class="analytics-panel-heading"><div><span class="eyebrow">当前配置</span><h2>账号与班级关系</h2></div><span x-text="adminUsers.length+' 个账号 · '+adminClasses.length+' 个班级'"></span></div>
+          <template x-for="classroom in adminClasses" :key="classroom.id"><div class="admin-class-row"><strong x-text="classroom.name"></strong><div class="admin-memberships"><template x-for="membership in adminMemberships.filter(m=>m.classId===classroom.id)" :key="membership.userId"><span class="admin-membership"><span x-text="(adminUsers.find(u=>u.id===membership.userId)?.displayName||membership.userId)+' · '+(adminUsers.find(u=>u.id===membership.userId)?.role==='teacher'?'教师':adminUsers.find(u=>u.id===membership.userId)?.role==='student'?'学生':'管理员')"></span><button type="button" :aria-label="'移除'+(adminUsers.find(u=>u.id===membership.userId)?.displayName||'账号')+'的班级授权'" @click="removeClassMembership(classroom.id,membership.userId)">移除</button></span></template><span class="admin-empty" x-show="!adminMemberships.some(m=>m.classId===classroom.id)">尚未分配账号</span></div></div></template>
+          <p class="admin-empty" x-show="!adminClasses.length">还没有班级，请先创建班级。</p>
+        </section>
+      </section>
+
+      <footer class="workspace-foot"><span>知芯 · EduEthos 学习工作室</span><span x-text="serviceStatus"></span></footer>
+    </main>
+
+  </div>
+
+  <div class="modal-backdrop" x-show="identityReady&&entryOpen" x-transition.opacity @click.self="showEntry()" x-cloak>
+    <section class="entry-dialog" role="dialog" aria-modal="true" aria-labelledby="entry-title" @keydown.escape.stop="showEntry()">
+      <div class="entry-brand"><div class="brand-mark">知</div><span>知芯 · EduEthos</span></div>
+      <div class="entry-kicker">课程学习工作室</div><h2 id="entry-title">欢迎来到学习空间</h2><p class="entry-description" x-show="accountMode==='isolated'">登录个人账号，访问你的课程问答与学习记录。</p><p class="entry-description" x-show="accountMode!=='isolated'">选择一种体验身份，看看课程问答与教学数据工作区。</p>
+      <section class="demo-account-card" x-show="demoUser" x-cloak>
+        <div class="demo-account-avatar" x-text="(demoUser?.displayName || demoUser?.username || '用').slice(0,1)"></div>
+        <h3 x-text="demoUser?.displayName || demoUser?.username"></h3>
+        <p><span x-text="demoUser?.username"></span> · <span x-text="demoUser?.role==='admin'?'管理员':demoUser?.role==='teacher'?(accountMode==='isolated'?'教师':'教师体验'):(accountMode==='isolated'?'学生':'学生体验')"></span></p>
+        <p class="demo-login-note" x-text="accountMode==='isolated'?'账号数据保存在你的个人空间中。':'历史记录仍保存在当前浏览器中。'"></p>
+        <button id="entry-return" class="entry-submit" type="button" @click="entryOpen=false">返回工作台 <span>→</span></button>
+        <button class="guest-entry" type="button" @click="logoutDemo()" :disabled="loginBusy" x-text="accountMode==='isolated'?'退出账号':'退出此体验账号'"></button>
+      </section>
+      <template x-if="demoLoginEnabled && !guestMode && !demoUser"><form class="demo-login-form" @submit.prevent="loginDemo()">
+        <label class="entry-name-label" for="demo-username" x-text="accountMode==='isolated'?'账号':'体验账号'"></label><input id="demo-username" class="entry-name-input" x-model="loginUsername" autocomplete="username" maxlength="80" placeholder="请输入账号" :disabled="loginBusy">
+        <label class="entry-name-label demo-password-label" for="demo-password">密码</label><input id="demo-password" class="entry-name-input" type="password" x-model="loginPassword" autocomplete="current-password" maxlength="128" placeholder="请输入密码" :disabled="loginBusy">
+        <p class="demo-login-error" role="alert" x-show="loginError" x-text="loginError"></p>
+        <button class="entry-submit" type="submit" :disabled="loginBusy"><span x-text="loginBusy?'正在登录…':accountMode==='isolated'?'登录账号':'登录体验账号'"></span><span>→</span></button>
+        <p class="demo-login-note" x-text="demoAccounts.length?'演示账号可直接点击填入；也支持管理员创建的账号。':(accountMode==='isolated'?'账号由管理员创建；请联系管理员重置密码。':'登录后可体验学生问答或教师数据总结；对话仍保存在当前浏览器。')"></p>
+      </form></template>
+      <section class="demo-accounts" x-show="accountMode==='isolated' && demoLoginEnabled && demoAccounts.length && !demoUser" x-cloak>
+        <div class="demo-accounts-head"><strong>演示账号</strong><span x-show="demoPassword">密码统一为 <b x-text="demoPassword"></b></span></div>
+        <p class="demo-accounts-hint">点击任一账号，自动填入上方登录框；仅本地演示使用。</p>
+        <div class="demo-accounts-list">
+          <template x-for="account in demoAccounts" :key="account.username">
+            <button type="button" class="demo-account-row" @click="fillDemoAccount(account)" :aria-label="'填入'+account.displayName+'演示账号'">
+              <span class="demo-role" :class="'demo-role-'+account.role" x-text="account.role==='admin'?'管理员':account.role==='teacher'?'教师':'学生'"></span>
+              <span class="demo-account-text"><strong x-text="account.displayName || account.username"></strong><small x-text="account.username"></small></span>
+              <span class="demo-account-fill" aria-hidden="true">填入</span>
+            </button>
+          </template>
+        </div>
+      </section>
+      <div x-show="accountMode!=='isolated'&&(!demoLoginEnabled || guestMode) && !demoUser">
+      <label class="entry-name-label" for="entry-name">怎么称呼你 <span>选填</span></label><input id="entry-name" class="entry-name-input" x-model="entryName" maxlength="20" placeholder="例如：演示同学">
+      <div class="entry-role-label">选择体验身份</div><div class="entry-roles"><button :class="{'chosen':entryRole==='student'}" @click="entryRole='student'"><span class="role-symbol">学</span><span><strong>学生体验</strong><small>提问与查看学习资料</small></span><i x-show="entryRole==='student'">✓</i></button><button :class="{'chosen':entryRole==='teacher'}" @click="entryRole='teacher'"><span class="role-symbol teacher-symbol">师</span><span><strong>教师体验</strong><small>查看数据总结与教学报告</small></span><i x-show="entryRole==='teacher'">✓</i></button></div>
+      <button class="entry-submit" @click="enterDemo()">进入学习工作室 <span>→</span></button></div>
+      <button class="guest-entry" type="button" x-show="accountMode!=='isolated'&&demoLoginEnabled && !guestMode && !demoUser" @click="guestMode=true;loginError='';$nextTick(()=>document.getElementById('entry-name')?.focus())">继续游客体验</button>
+        <button class="guest-entry" type="button" x-show="accountMode!=='isolated'&&demoLoginEnabled && guestMode && !demoUser" @click="guestMode=false;loginError='';$nextTick(()=>document.getElementById('demo-username')?.focus())">返回账号登录</button>
+      <a class="chatgpt-login-link" href="/signin-with-chatgpt?returnTo=%2F" target="_top" x-show="accountMode!=='isolated'&&signInRequired">使用 ChatGPT 登录</a>
+      <div class="entry-disclaimer"><span>i</span><p x-text="accountMode==='isolated'?('每个账号有独立的学习记录。教师统计仅展示管理员授权班级的学生提问；启用模型后，问题及相关资料片段会发送至 '+(serviceProvider||'所配置的模型服务')+'。'):('体验身份不代表账号权限。启用模型后，提问及最近对话会发送至 '+(serviceProvider||'所配置的模型服务')+'；历史记录保存在当前浏览器。')"></p></div>
+    </section>
+  </div>
+
+  <div class="modal-backdrop source-backdrop" x-show="sourceOpen" x-transition.opacity @click.self="closeSource()" x-cloak>
+    <section class="source-dialog" role="dialog" aria-modal="true" aria-labelledby="source-title">
+      <div class="source-dialog-head"><div><span class="eyebrow">课程资料 · 引用</span><h2 id="source-title" x-text="activeSource?.title || '资料内容'"></h2></div><button class="icon-button" aria-label="关闭资料" @click="closeSource()">×</button></div>
+      <div class="source-tabs" x-show="relevantSources.length>1"><template x-for="source in relevantSources" :key="source.id"><button type="button" :class="{'selected':activeSource?.id===source.id}" @click="showSource(source.id)" x-text="sourceLabel(source)"></button></template></div>
+      <div class="source-location" x-text="activeSource?.section || '课程资料'"></div><p class="source-full-text" x-text="activeSource?.text"></p><div class="source-dialog-foot" x-text="activeSource?.origin==='preset' ? '旧版预置讲义快照' : (activeSource?.sourceFile ? '知识库原文提取片段 · '+activeSource.sourceFile : (activeSource?.custom ? '本地添加资料 · 仅保存在此浏览器' : '历史资料快照'))"></div>
+    </section>
+  </div>
+  <div class="toast" role="status" aria-live="polite" x-show="toast" x-transition.opacity><span x-text="toast"></span><button aria-label="关闭提示" @click="closeToast()">×</button></div>
+</body>
+</html>

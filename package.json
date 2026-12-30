@@ -1,0 +1,16 @@
+{
+  "name": "eduethos-campus-agent",
+  "version": "0.1.0",
+  "private": true,
+  "description": "知芯 · EduEthos 高校课程智能体：带合成演示课程、账号与本地 SQLite 的开源教学辅助应用",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "scripts": {
+    "start": "node server/index.mjs",
+    "test": "node --test tests/app.test.mjs",
+    "check": "node scripts/check.mjs"
+  }
+}
